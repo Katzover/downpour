@@ -1,0 +1,16 @@
+[Unit]
+Description=dn - unattended DataNodes batch download
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/dn get %h/links.txt -o %h/Downloads/datanodes
+Restart=on-failure
+RestartSec=60
+TimeoutStartSec=infinity
+KillMode=mixed
+Nice=10
+
+[Install]
+WantedBy=default.target

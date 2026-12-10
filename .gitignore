@@ -1,0 +1,22 @@
+# Python / build
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# Runtime state inside the output directory
+.dn.lock
+manifest.jsonl
+*.part
+
+# Recon harness, browser profiles, cookies and captures (never commit)
+scratch/
+
+# Large fixtures: regenerate with tools/upload_fixture.py
+testdata/*.bin
+
+# Logs
+*.log
