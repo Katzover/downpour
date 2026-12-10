@@ -58,6 +58,9 @@ def _cmd_get(args) -> int:
         json_output=args.json,
         manifest=not args.no_manifest,
         force=args.force,
+        extract=args.extract,
+        extract_dir=Path(args.extract_dir).expanduser() if args.extract_dir else None,
+        delete_parts=args.delete_parts,
     )
     runner = Runner(cfg)
     try:
@@ -178,6 +181,14 @@ def _cmd_doctor(args) -> int:
             ok = False
             print("[fail] no DISPLAY and no Xvfb")
 
+    from .archive import find_7z_binary
+
+    seven_z = find_7z_binary()
+    if seven_z:
+        print(f"[ok] 7z: {seven_z}")
+    else:
+        print("[info] 7z not found (only plain .zip extraction available)")
+
     out = Path(args.output).expanduser()
     try:
         out.mkdir(parents=True, exist_ok=True)
@@ -294,6 +305,44 @@ def _cmd_verify(args) -> int:
     return 0 if bad == 0 and missing == 0 else 1
 
 
+def _cmd_extract(args) -> int:
+    from .archive import describe_set, extract_all, find_7z_binary
+
+    out = Path(args.output).expanduser()
+    if not out.is_dir():
+        print(f"not a directory: {out}", file=sys.stderr)
+        return 2
+    dest = Path(args.extract_dir).expanduser() if args.extract_dir else out
+    seven_z = find_7z_binary()
+    if seven_z is None:
+        print("[info] 7-Zip not found; only plain .zip archives can be extracted")
+    else:
+        print(f"[info] using 7-Zip: {seven_z}")
+    results = extract_all(
+        out,
+        dest_dir=dest,
+        overwrite=args.force,
+        keep_parts=not args.delete_parts,
+        seven_z=seven_z,
+    )
+    if not results:
+        print("no archives found")
+        return 0
+    ok = skipped = failed = 0
+    for res in results:
+        if res.status == "ok":
+            ok += 1
+            print(f"[ok] {describe_set(res.archive_set)} -> {res.dest}")
+        elif res.status == "skipped":
+            skipped += 1
+            print(f"[skip] {res.archive_set.name} ({res.message})")
+        else:
+            failed += 1
+            print(f"[fail] {res.archive_set.first_part.name}: {res.message}")
+    print(f"extracted {ok}, skipped {skipped}, failed {failed}")
+    return 0 if failed == 0 else 1
+
+
 def _cmd_stop(args) -> int:
     pid_path = app_dir("state") / "dn.pid"
     stop_file = app_dir("state") / "dn.stop"
@@ -336,6 +385,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--json", action="store_true", help="JSON-lines event output")
     g.add_argument("--no-manifest", action="store_true")
     g.add_argument("--force", action="store_true", help="re-download files already marked done")
+    g.add_argument("--extract", action="store_true", help="auto-extract archives after download")
+    g.add_argument("--extract-dir", help="where to extract archives (default: per-archive folder in output)")
+    g.add_argument("--delete-parts", action="store_true", help="delete archive parts after successful extraction")
     g.add_argument("--detach", action="store_true", help="run in the background")
     g.add_argument("--notify", action="store_true", help="desktop notification when finished")
     g.add_argument("--_foreground", action="store_true", help=argparse.SUPPRESS)
@@ -363,6 +415,13 @@ def build_parser() -> argparse.ArgumentParser:
     v = sub.add_parser("verify", help="verify files against manifest.jsonl")
     v.add_argument("-o", "--output", default=str(DEFAULT_OUTPUT))
     v.set_defaults(func=_cmd_verify)
+
+    x = sub.add_parser("extract", help="extract single and multipart archives in a directory")
+    x.add_argument("-o", "--output", default=str(DEFAULT_OUTPUT), help="directory to scan for archives")
+    x.add_argument("--extract-dir", help="where to extract (default: per-archive folder in output)")
+    x.add_argument("--delete-parts", action="store_true", help="delete archive parts after successful extraction")
+    x.add_argument("--force", action="store_true", help="re-extract even if already extracted")
+    x.set_defaults(func=_cmd_extract)
 
     stop = sub.add_parser("stop", help="stop a detached run")
     stop.set_defaults(func=_cmd_stop)

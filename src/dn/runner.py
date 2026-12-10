@@ -46,6 +46,9 @@ class RunConfig:
     manifest: bool = True
     force: bool = False
     extra_browser_args: list[str] = field(default_factory=list)
+    extract: bool = False
+    extract_dir: Path | None = None
+    delete_parts: bool = False
 
 
 class Runner:
@@ -68,6 +71,7 @@ class Runner:
         self.done = 0
         self.failed = 0
         self.failed_links: list[tuple[str, str]] = []
+        self.extracted = 0
         self.total = 0
         self.started = time.monotonic()
         self.bytes_done = 0
@@ -279,6 +283,8 @@ class Runner:
         except asyncio.CancelledError:
             pass
         finally:
+            if self.cfg.extract and not self.stop.is_set():
+                await self._extract_phase()
             self.stop.set()
             if self._stop_task:
                 self._stop_task.cancel()
@@ -319,7 +325,8 @@ class Runner:
                 "summary",
                 f"[done] {self.done}/{self.total} files, {self.failed} failed, "
                 f"{human_bytes(self.bytes_done)} in {elapsed:.0f}s "
-                f"({human_rate(self.bytes_done / elapsed if elapsed else 0)})",
+                f"({human_rate(self.bytes_done / elapsed if elapsed else 0)})"
+                + (f", {self.extracted} extracted" if self.cfg.extract else ""),
                 done=self.done,
                 failed=self.failed,
                 bytes=self.bytes_done,
@@ -332,6 +339,46 @@ class Runner:
             self.state.close()
             self._release_lock()
         return 0 if self.failed == 0 else 1
+
+    async def _extract_phase(self) -> None:
+        """Auto-extract single and multipart archives found in the output dir."""
+        from .archive import describe_set, extract_all
+
+        dest = self.cfg.extract_dir or self.output_dir
+        try:
+            results = await asyncio.to_thread(
+                extract_all,
+                self.output_dir,
+                dest_dir=dest,
+                overwrite=self.cfg.force,
+                keep_parts=not self.cfg.delete_parts,
+            )
+        except Exception as e:
+            self.log("error", f"[extract] scan failed: {type(e).__name__}: {e}")
+            return
+        if not results:
+            self.log("extract", "[extract] no archives found")
+            return
+        for res in results:
+            aset = res.archive_set
+            if res.status == "ok":
+                self.extracted += 1
+                self.log(
+                    "extract",
+                    f"[extract] {describe_set(aset)} -> {res.dest}",
+                    archive=aset.first_part.name,
+                    dest=str(res.dest),
+                )
+            elif res.status == "skipped":
+                self.log(
+                    "extract",
+                    f"[extract] skip {aset.name} ({res.message})",
+                    archive=aset.first_part.name,
+                )
+            else:
+                self.failed += 1
+                self.failed_links.append((str(aset.first_part), res.message))
+                self.log("error", f"[extract] {aset.first_part.name}: {res.message}")
 
     async def _produce(self, links: list[str]) -> None:
         async def one(link: str) -> None:

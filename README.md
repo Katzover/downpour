@@ -146,6 +146,7 @@ starts.
 | `dn browsers` | List discovered browsers. |
 | `dn browsers --test URL` | Live-resolve with each browser. |
 | `dn stop` | Ask a detached run to stop; the `.part` files are kept. |
+| `dn extract -o DIR` | Extract single and multipart archives already in a directory. |
 
 ## `dn get` flags
 
@@ -164,6 +165,9 @@ starts.
 | `--json` | JSON-lines events instead of human progress. |
 | `--no-manifest` | Do not write `manifest.jsonl`. |
 | `--force` | Re-download files already marked done. |
+| `--extract` | Auto-extract archives after download finishes. |
+| `--extract-dir DIR` | Where to extract (default: a folder per archive inside the output). |
+| `--delete-parts` | Delete archive parts after successful extraction. |
 | `--detach` | Run in the background and return immediately. |
 | `--notify` | Desktop notification when the run finishes. |
 
@@ -238,6 +242,34 @@ a running process watches.
   the share link and continues from the `.part`.
 - A file that fails all retries is marked `failed` in the queue and reported at
   the end of the run.
+
+## Extracting split archives
+
+Repacks usually arrive as multipart archives (`.part1.rar`, `.part01.rar`,
+`.7z.001`, `.zip.001`, `.z01` + `.zip`, old-style `.r00` …). Two ways to
+combine them:
+
+```bash
+# download and extract in one go
+dn get ~/links.txt -o ~/Downloads/game --extract
+
+# extract archives already sitting in a directory
+dn extract -o ~/Downloads/game
+```
+
+Each set is extracted into its own folder named after the archive
+(`~/Downloads/game/Game_--_..._/`), so parts from different games never mix.
+Single `.zip`/`.rar`/`.7z` files in the directory are extracted the same way.
+The scan is non-recursive and ignores `.part` files from unfinished downloads.
+
+Backend: 7-Zip if it is installed (`7z` on `PATH`, or `C:\Program Files\7-Zip`
+on Windows). Without it, only plain `.zip` files are extracted, using
+Python's own zip reader. `dn doctor` reports whether 7-Zip was found.
+
+Useful flags: `--extract-dir DIR` to put all extracted folders elsewhere,
+`--delete-parts` to remove the archive parts after a successful extraction
+(kept by default), `--force` to re-extract over an existing folder (otherwise
+a set whose folder already has files is skipped).
 
 ## Troubleshooting
 
